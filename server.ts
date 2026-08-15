@@ -22,6 +22,7 @@ type Action = {
   label: string;
   command: string;
   persistent: boolean;
+  autostart: boolean;
 };
 
 type Project = {
@@ -328,7 +329,28 @@ function asAction(raw: unknown): Action | null {
     label,
     command,
     persistent: typeof item.persistent === "boolean" ? item.persistent : inferPersistent(label, command),
+    autostart: Boolean(item.autostart),
   };
+}
+
+function adoptActionIds(existing: Action[], incoming: Action[]): Action[] {
+  const existingIds = new Set(existing.map((a) => a.id));
+  const byCommand = new Map(existing.map((a) => [a.command.toLowerCase(), a]));
+  const taken = new Set<string>();
+  return incoming.map((action) => {
+    if (action.id && existingIds.has(action.id) && !taken.has(action.id)) {
+      taken.add(action.id);
+      return action;
+    }
+    const prev = byCommand.get(action.command.toLowerCase());
+    if (prev && !taken.has(prev.id)) {
+      taken.add(prev.id);
+      return { ...action, id: prev.id };
+    }
+    const id = action.id && !taken.has(action.id) ? action.id : crypto.randomUUID();
+    taken.add(id);
+    return { ...action, id };
+  });
 }
 
 function asProject(raw: Record<string, unknown>): Project | null {
@@ -342,7 +364,7 @@ function asProject(raw: Record<string, unknown>): Project | null {
   } else if (raw.command) {
     const command = String(raw.command).trim();
     if (command) {
-      actions = [{ id: crypto.randomUUID(), label: "run", command, persistent: inferPersistent("run", command) }];
+      actions = [{ id: crypto.randomUUID(), label: "run", command, persistent: inferPersistent("run", command), autostart: false }];
     }
   }
   return { id, name, cwd, favorite: Boolean(raw.favorite), actions, devUrl: String(raw.devUrl || "").trim() || undefined };
@@ -407,15 +429,12 @@ function vbsStr(s: string) {
 
 async function writeLauncher() {
   const bun = process.execPath;
-  const url = `http://${HOST}:${PORT}`;
   const cmd = `"${bun}" run server.ts`;
   const vbs =
     [
       'Set sh = CreateObject("WScript.Shell")',
       `sh.CurrentDirectory = ${vbsStr(ROOT)}`,
       `sh.Run ${vbsStr(cmd)}, 0, False`,
-      "WScript.Sleep 2500",
-      `sh.Run ${vbsStr(url)}, 1, False`,
     ].join("\r\n") + "\r\n";
   await Bun.write(LAUNCHER, vbs);
 }
@@ -544,6 +563,18 @@ async function startAction(project: Project, action: Action) {
     }
   });
   return { ok: true };
+}
+
+async function startBootActions() {
+  for (const project of projects) {
+    for (const action of project.actions) {
+      if (!action.autostart) continue;
+      const res = await startAction(project, action);
+      if ("error" in res && res.status !== 409) {
+        console.log(`boot ${project.name} / ${action.label}: ${res.error}`);
+      }
+    }
+  }
 }
 
 async function killPids(pids: number[], tree: boolean) {
@@ -897,15 +928,17 @@ Bun.serve({
       if (method === "PATCH") {
         const input = await readProjectInput(req);
         if ("error" in input) return json(input, 400);
-        const keepIds = new Set(input.actions.map((a) => a.id));
+        const actions = adoptActionIds(project.actions, input.actions);
+        const cwdChanged = input.cwd !== project.cwd;
         for (const action of project.actions) {
-          if (!keepIds.has(action.id)) await stopAction(project, action);
+          const next = actions.find((a) => a.id === action.id);
+          if (cwdChanged || !next || next.command !== action.command) await stopAction(project, action);
         }
         Object.assign(project, {
           name: input.name,
           cwd: input.cwd,
           favorite: input.favorite,
-          actions: input.actions,
+          actions,
           devUrl: input.devUrl || project.devUrl || (await detectDevUrl(input.cwd)) || undefined,
         });
         await saveProjects();
@@ -955,3 +988,4 @@ Bun.serve({
 });
 
 console.log(`Starter  http://${HOST}:${PORT}  (${procs.length} processes in ${procMs}ms)`);
+void startBootActions();

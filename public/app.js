@@ -100,10 +100,12 @@ function renderSuggests() {
     return;
   }
   $("suggests").innerHTML = form.suggestions
-    .map(
-      (s, i) =>
-        `<button type="button" class="${cls("chip", s.highlight && "hi", s.selected && "on")}" data-i="${i}" title="${escapeAttr(s.command)}">${escapeHtml(s.label)}</button>`,
-    )
+    .map((s, i) => {
+      const boot = s.selected
+        ? `<label class="boot" data-boot="${i}" title="Auto run on boot"><input type="checkbox" ${s.autostart ? "checked" : ""} /> boot</label>`
+        : "";
+      return `<span class="cmd"><button type="button" class="${cls("chip", s.highlight && "hi", s.selected && "on")}" data-i="${i}" title="${escapeAttr(s.command)}">${escapeHtml(s.label)}</button>${boot}</span>`;
+    })
     .join("");
 }
 
@@ -122,7 +124,8 @@ function renderProjects() {
           const run = action.running ? "run" : "";
           const sel = action.id === state.selectedAction ? "on" : "";
           const label = action.running && action.persistent ? "Stop" : action.label;
-          return `<button type="button" class="${cls("act", hi, run, sel)}" data-act="run" data-action="${action.id}" title="${escapeAttr(action.command)}">${escapeHtml(label)}</button>`;
+          const title = action.command + (action.autostart ? " · boot" : "");
+          return `<button type="button" class="${cls("act", hi, run, sel)}" data-act="run" data-action="${action.id}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
         })
         .join("");
       return `<div class="project ${on}" data-project="${project.id}">
@@ -232,19 +235,35 @@ function iconBtn(act, title, svg, extra = "", disabled = false) {
 }
 
 function applyScan(data, keepCommands) {
+  const prev = new Map(form.suggestions.map((s) => [s.command.toLowerCase(), s]));
   form.cwd = data.cwd;
   if (data.devUrl) form.devUrl = data.devUrl;
   $("f-cwd").textContent = data.cwd;
   $("f-cwd").title = data.cwd;
   if (!$("f-name").value.trim()) $("f-name").value = data.name || "";
   const keep = new Set((keepCommands || []).map((c) => c.toLowerCase()));
-  form.suggestions = (data.suggestions || []).map((s) => ({
-    ...s,
-    selected: keep.has(s.command.toLowerCase()) || (keep.size === 0 && s.highlight),
-  }));
+  form.suggestions = (data.suggestions || []).map((s) => {
+    const old = prev.get(s.command.toLowerCase());
+    return {
+      ...s,
+      id: s.id || old?.id,
+      autostart: Boolean(s.autostart || old?.autostart),
+      selected: keep.has(s.command.toLowerCase()) || (keep.size === 0 && s.highlight),
+    };
+  });
   for (const command of keep) {
     if (form.suggestions.some((s) => s.command.toLowerCase() === command)) continue;
-    form.suggestions.push({ label: command, command, highlight: false, persistent: false, source: "custom", selected: true });
+    const old = prev.get(command);
+    form.suggestions.push({
+      id: old?.id,
+      label: old?.label || command,
+      command: old?.command || command,
+      highlight: false,
+      persistent: old?.persistent || false,
+      autostart: Boolean(old?.autostart),
+      source: "custom",
+      selected: true,
+    });
   }
   renderSuggests();
 }
@@ -265,6 +284,7 @@ async function openForm(project) {
     command: a.command,
     highlight: SCRIPT_HI.test(a.label.toLowerCase()),
     persistent: a.persistent,
+    autostart: Boolean(a.autostart),
     source: "saved",
     selected: true,
   }));
@@ -297,6 +317,7 @@ function payloadFromForm() {
       label: s.label,
       command: s.command,
       persistent: s.persistent,
+      autostart: Boolean(s.autostart),
     }));
   return {
     name: $("f-name").value,
@@ -350,10 +371,22 @@ $("pick-folder").onclick = async () => {
 $("rescan-folder").onclick = () => tryAlert(() => rescanFolder());
 
 $("suggests").onclick = (e) => {
+  const boot = e.target.closest("[data-boot]");
+  if (boot) {
+    const s = form.suggestions[Number(boot.dataset.boot)];
+    if (!s) return;
+    const box = boot.matches("input") ? boot : boot.querySelector("input");
+    s.autostart = Boolean(box?.checked);
+    if (s.autostart) s.selected = true;
+    renderSuggests();
+    return;
+  }
   const chip = e.target.closest("[data-i]");
   if (!chip) return;
   const s = form.suggestions[Number(chip.dataset.i)];
-  if (s) s.selected = !s.selected;
+  if (!s) return;
+  s.selected = !s.selected;
+  if (!s.selected) s.autostart = false;
   renderSuggests();
 };
 
@@ -361,7 +394,7 @@ $("c-add").onclick = () => {
   const label = $("c-label").value.trim();
   const command = $("c-cmd").value.trim();
   if (!label || !command) return;
-  form.suggestions.push({ label, command, highlight: false, persistent: false, source: "custom", selected: true });
+  form.suggestions.push({ label, command, highlight: false, persistent: false, autostart: false, source: "custom", selected: true });
   $("c-label").value = "";
   $("c-cmd").value = "";
   renderSuggests();

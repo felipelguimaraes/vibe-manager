@@ -217,6 +217,21 @@ body { display: flex; justify-content: center; }
   max-height: 140px;
   overflow: auto;
 }
+.cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cmd .boot {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  grid-column: auto;
+}
 .project-acts {
   display: flex;
   flex-wrap: nowrap;
