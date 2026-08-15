@@ -1,0 +1,7 @@
+node_modules/
+data/jobs.json
+data/projects.json
+data/prefs.json
+start-hidden.vbs
+public/icon-192.png
+public/icon-512.png

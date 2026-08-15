@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=700, initial-scale=1" />
+    <meta name="theme-color" content="#161616" />
+    <title>Starter</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <div class="brand">Starter</div>
+        <div class="meters" id="meters"></div>
+        <label class="check win"><input type="checkbox" id="autostart" /> Startup</label>
+        <button type="button" class="btn" id="add-btn">Add project</button>
+      </header>
+
+      <form id="project-form" class="panel hidden" autocomplete="off">
+        <input type="hidden" id="f-id" />
+        <div class="folder-row">
+          <button type="button" class="btn" id="pick-folder">Find folder</button>
+          <button type="button" class="btn" id="rescan-folder">Rescan</button>
+          <span id="f-cwd" class="cwd">No folder selected</span>
+        </div>
+        <label>Name<input id="f-name" required placeholder="my-app" /></label>
+        <label class="check"><input type="checkbox" id="f-fav" /> Favorite</label>
+        <div class="hint">Commands in the folder root. Highlighted ones are common (dev, build, …). Click to include.</div>
+        <div id="suggests" class="chips"></div>
+        <div class="custom-row">
+          <input id="c-label" placeholder="label" />
+          <input id="c-cmd" placeholder="custom command" />
+          <button type="button" class="btn" id="c-add">Add</button>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn primary">Save</button>
+          <button type="button" class="btn" id="form-cancel">Cancel</button>
+          <button type="button" class="btn danger hidden" id="form-delete">Delete</button>
+        </div>
+      </form>
+
+      <section class="block">
+        <div class="block-h">
+          <span>Projects</span>
+        </div>
+        <div id="projects" class="list"></div>
+      </section>
+
+      <section class="block grow" id="lower">
+        <div id="procs-pane" class="pane">
+          <div class="block-h">
+            <span>Processes</span>
+            <input id="filter" type="search" placeholder="Filter name or PID" />
+            <button type="button" class="btn danger" id="end-btn" disabled>End task</button>
+          </div>
+          <div class="cols">
+            <span>Name</span>
+            <span>PID</span>
+            <span class="num">Memory</span>
+          </div>
+          <div id="procs" class="list procs"></div>
+        </div>
+        <div id="term-pane" class="pane hidden">
+          <div class="block-h">
+            <span id="logs-title">Terminal</span>
+            <button type="button" class="icon-btn" id="logs-open" title="Open local URL" disabled>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor"/><ellipse cx="8" cy="8" rx="2.2" ry="5.5" fill="none" stroke="currentColor"/><path d="M2.5 8h11M3.8 5.2h8.4M3.8 10.8h8.4" stroke="currentColor" fill="none"/></svg>
+            </button>
+            <button type="button" class="btn danger hidden" id="logs-stop">Stop</button>
+            <button type="button" class="btn" id="logs-close">Processes</button>
+          </div>
+          <pre id="logs"></pre>
+        </div>
+      </section>
+    </div>
+    <div id="ctx" class="ctx hidden">
+      <button type="button" id="ctx-kill">Kill</button>
+      <button type="button" id="ctx-restart">Restart</button>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>
