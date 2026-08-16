@@ -56,6 +56,10 @@ bun start
 PORT=7332 bun start
 ```
 
+## Quick access on Windows
+
+Ask your coding agent to configure Vibe Manager to start with Windows, or enable the **Startup** switch in the app. For one-click access, open the dashboard in Chrome or Edge and choose **Install Vibe Manager** (or **Install page as app**) from the browser menu. It will then open like a desktop app instead of a regular browser tab.
+
 ## Use it
 
 1. Click **Add project**.
