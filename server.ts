@@ -2,6 +2,18 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { cpus, freemem, totalmem } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
+import {
+  actionEnv,
+  applyAutostart,
+  exePathsForPids,
+  killPids as killOsPids,
+  listProcesses,
+  pickFolder,
+  restartExes,
+  scriptCommand,
+  spawnAction,
+  type Proc,
+} from "./platform";
 
 const PORT = Number(process.env.PORT || 7331);
 const HOST = "127.0.0.1";
@@ -12,10 +24,8 @@ const DATA = join(ROOT, "data");
 const JOBS_FILE = join(DATA, "jobs.json");
 const PROJECTS_FILE = join(DATA, "projects.json");
 const PREFS_FILE = join(DATA, "prefs.json");
-const LAUNCHER = join(ROOT, "start-hidden.vbs");
-const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_NAME = "Starter";
 const SELF_PID = process.pid;
+const APP_NAME = "Vibe Manager";
 
 type Action = {
   id: string;
@@ -42,13 +52,6 @@ type Suggestion = {
   source: string;
 };
 
-type Proc = {
-  pid: number;
-  ppid: number;
-  name: string;
-  ws: number;
-};
-
 type Runtime = {
   proc: Bun.Subprocess;
   pid: number;
@@ -68,7 +71,7 @@ let cpuTimes = { idle: 0, total: 0 };
 const cpuHistory: { idle: number; total: number }[] = [];
 let cpuAvg = 0;
 let snapshotAt = 0;
-let prefs = { autostart: true };
+let prefs = { autostart: false };
 
 const FRIENDLY: Record<string, string> = {
   cursor: "Cursor",
@@ -90,6 +93,12 @@ const FRIENDLY: Record<string, string> = {
   pwsh: "PowerShell",
   cmd: "Command Prompt",
   windowsterminal: "Windows Terminal",
+  finder: "Finder",
+  dock: "Dock",
+  windowserver: "WindowServer",
+  launchd: "launchd",
+  systemd: "systemd",
+  "gnome-shell": "GNOME Shell",
 };
 
 const PROTECTED_NAMES = new Set([
@@ -103,6 +112,13 @@ const PROTECTED_NAMES = new Set([
   "idle",
   "memory compression",
   "secure system",
+  "kernel_task",
+  "launchd",
+  "windowserver",
+  "loginwindow",
+  "systemd",
+  "init",
+  "kthreadd",
 ]);
 
 function rtKey(projectId: string, actionId: string) {
@@ -140,19 +156,6 @@ async function readText(path: string) {
   } catch {
     return "";
   }
-}
-
-async function powershell(args: string[]) {
-  const child = Bun.spawn(["powershell.exe", ...args], { stdout: "pipe", stderr: "pipe" });
-  const text = (await new Response(child.stdout).text()).replace(/^\uFEFF/, "").trim();
-  await child.exited;
-  return text;
-}
-
-function jsonList<T>(text: string): T[] {
-  if (!text) return [];
-  const raw = JSON.parse(text);
-  return (Array.isArray(raw) ? raw : [raw]) as T[];
 }
 
 async function addPackageScripts(dir: string, add: (s: Suggestion) => void) {
@@ -196,23 +199,15 @@ async function addPackageScripts(dir: string, add: (s: Suggestion) => void) {
 function addFolderScripts(files: string[], add: (s: Suggestion) => void) {
   for (const file of files) {
     const ext = extname(file).toLowerCase();
-    if ([".ps1", ".cmd", ".bat"].includes(ext)) {
-      add({
-        label: file,
-        command: `.\\${file}`,
-        highlight: highlightName(file),
-        persistent: inferPersistent(file, file),
-        source: ext.slice(1),
-      });
-    } else if ([".sh", ".bash"].includes(ext)) {
-      add({
-        label: file,
-        command: `bash "./${file}"`,
-        highlight: highlightName(file),
-        persistent: inferPersistent(file, file),
-        source: "sh",
-      });
-    }
+    const command = scriptCommand(file, ext);
+    if (!command) continue;
+    add({
+      label: file,
+      command,
+      highlight: highlightName(file),
+      persistent: inferPersistent(file, file),
+      source: ext.replace(".", "") || "sh",
+    });
   }
 }
 
@@ -295,28 +290,6 @@ async function detectDevUrl(dir: string) {
     /* ignore */
   }
   return "";
-}
-
-async function pickFolder() {
-  const script = `
-    Add-Type -AssemblyName System.Windows.Forms
-    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description = 'Select project folder'
-    $dialog.ShowNewFolderButton = $true
-    $form = New-Object System.Windows.Forms.Form
-    $form.TopMost = $true
-    $form.ShowInTaskbar = $false
-    $form.WindowState = 'Minimized'
-    $form.Show()
-    $result = $dialog.ShowDialog($form)
-    $form.Close()
-    $form.Dispose()
-    if ($result -eq [Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) {
-      [Console]::Out.Write($dialog.SelectedPath)
-    }
-  `;
-  const text = await powershell(["-STA", "-NoProfile", "-Command", script]);
-  return text || null;
 }
 
 function asAction(raw: unknown): Action | null {
@@ -412,9 +385,9 @@ async function loadPrefs() {
   try {
     if (!existsSync(PREFS_FILE)) return;
     const parsed = JSON.parse(await Bun.file(PREFS_FILE).text());
-    prefs = { autostart: parsed.autostart !== false };
+    prefs = { autostart: parsed.autostart === true };
   } catch {
-    prefs = { autostart: true };
+    prefs = { autostart: false };
   }
 }
 
@@ -423,42 +396,11 @@ async function savePrefs() {
   await Bun.write(PREFS_FILE, JSON.stringify(prefs, null, 2));
 }
 
-function vbsStr(s: string) {
-  return `"${s.replace(/"/g, '""')}"`;
-}
-
-async function writeLauncher() {
-  const bun = process.execPath;
-  const cmd = `"${bun}" run server.ts`;
-  const vbs =
-    [
-      'Set sh = CreateObject("WScript.Shell")',
-      `sh.CurrentDirectory = ${vbsStr(ROOT)}`,
-      `sh.Run ${vbsStr(cmd)}, 0, False`,
-    ].join("\r\n") + "\r\n";
-  await Bun.write(LAUNCHER, vbs);
-}
-
-async function reg(args: string[]) {
-  const child = Bun.spawn(["reg.exe", ...args], { stdout: "pipe", stderr: "pipe" });
-  await child.exited;
-  return child.exitCode === 0;
-}
-
 async function setAutostart(enabled: boolean) {
   prefs.autostart = enabled;
   await savePrefs();
-  if (enabled) {
-    await writeLauncher();
-    await reg(["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", `wscript.exe //nologo "${LAUNCHER}"`, "/f"]);
-  } else {
-    await reg(["delete", RUN_KEY, "/v", RUN_NAME, "/f"]);
-  }
+  await applyAutostart(enabled, { root: ROOT, bun: process.execPath });
   return { autostart: prefs.autostart };
-}
-
-function psQuote(s: string) {
-  return "'" + s.replace(/'/g, "''") + "'";
 }
 
 function stripAnsi(s: string) {
@@ -501,25 +443,6 @@ async function pump(stream: ReadableStream<Uint8Array> | number | undefined, rt:
   }
 }
 
-function actionEnv(cwd: string) {
-  const env = { ...process.env } as Record<string, string | undefined>;
-  const home = env.USERPROFILE || env.HOME || "";
-  const isSandbox = (v?: string) => Boolean(v && /cursor-sandbox|\\Temp\\|\/tmp\//i.test(v));
-
-  if (isSandbox(env.CARGO_TARGET_DIR)) delete env.CARGO_TARGET_DIR;
-  if (isSandbox(env.CARGO_HOME)) delete env.CARGO_HOME;
-  if (isSandbox(env.RUSTUP_HOME)) delete env.RUSTUP_HOME;
-  if (env.CARGO_INCREMENTAL === "0") delete env.CARGO_INCREMENTAL;
-  if (!env.CARGO_HOME && home) env.CARGO_HOME = join(home, ".cargo");
-  if (!env.RUSTUP_HOME && home) env.RUSTUP_HOME = join(home, ".rustup");
-
-  const extra = [home && join(home, ".cargo", "bin"), home && join(home, ".bun", "bin")].filter(Boolean) as string[];
-  const path = [...extra, env.PATH || env.Path || ""].join(";");
-  env.PATH = path;
-  env.Path = path;
-  return env;
-}
-
 async function startAction(project: Project, action: Action) {
   const key = rtKey(project.id, action.id);
   if (runtimes.has(key)) return { error: "already running", status: 409 };
@@ -527,21 +450,7 @@ async function startAction(project: Project, action: Action) {
   if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
     return { error: `cwd not found: ${cwd}`, status: 400 };
   }
-  const script = `Set-Location -LiteralPath ${psQuote(cwd)}; ${action.command}`;
-  const proc = Bun.spawn(
-    [
-      "powershell.exe",
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-WindowStyle",
-      "Hidden",
-      "-Command",
-      script,
-    ],
-    { cwd, stdout: "pipe", stderr: "pipe", env: actionEnv(cwd) },
-  );
+  const proc = spawnAction(action.command, cwd, actionEnv());
   const rt: Runtime = {
     proc,
     pid: proc.pid,
@@ -578,33 +487,7 @@ async function startBootActions() {
 }
 
 async function killPids(pids: number[], tree: boolean) {
-  const uniq = [...new Set(pids)].filter((pid) => pid > 8 && pid !== SELF_PID);
-  if (!uniq.length) return { error: "nothing to kill", status: 400 };
-  await Promise.all(
-    uniq.map(async (pid) => {
-      const args = ["taskkill.exe", "/PID", String(pid), ...(tree ? ["/T"] : []), "/F"];
-      const kill = Bun.spawn(args, { stdout: "ignore", stderr: "ignore" });
-      await kill.exited;
-    }),
-  );
-  return { ok: true, killed: uniq };
-}
-
-async function exePathsForPids(pids: number[]) {
-  const list = [...new Set(pids)].filter((pid) => pid > 8);
-  if (!list.length) return [];
-  const script = [
-    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new()",
-    `$ids = @(${list.join(",")})`,
-    "$p = @(Get-CimInstance Win32_Process | Where-Object { $ids -contains $_.ProcessId } | Select-Object ExecutablePath)",
-    "$p | ConvertTo-Json -Compress",
-  ].join("; ");
-  const text = await powershell(["-NoProfile", "-NonInteractive", "-Command", script]);
-  try {
-    return [...new Set(jsonList<{ ExecutablePath?: string }>(text).map((row) => String(row.ExecutablePath || "").trim()).filter(Boolean))];
-  } catch {
-    return [];
-  }
+  return killOsPids(pids, tree, SELF_PID);
 }
 
 async function restartPids(pids: number[]) {
@@ -613,9 +496,7 @@ async function restartPids(pids: number[]) {
   const killed = await killPids(pids, false);
   if ("error" in killed) return killed;
   await Bun.sleep(400);
-  for (const exe of paths) {
-    await powershell(["-NoProfile", "-Command", `Start-Process -FilePath ${psQuote(exe)}`]);
-  }
+  await restartExes(paths);
   return { ok: true, restarted: paths };
 }
 
@@ -692,21 +573,9 @@ function treeMem(rootPid: number) {
 
 async function refreshProcs() {
   try {
-    const script = [
-      "[Console]::OutputEncoding = [Text.UTF8Encoding]::new()",
-      "$p = @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,WorkingSetSize)",
-      "$p | ConvertTo-Json -Compress",
-    ].join("; ");
-    const text = await powershell(["-NoProfile", "-NonInteractive", "-Command", script]);
-    if (!text) return;
-    procs = jsonList<{ ProcessId?: number; ParentProcessId?: number; Name?: string; WorkingSetSize?: number }>(text)
-      .map((row) => ({
-        pid: Number(row.ProcessId) || 0,
-        ppid: Number(row.ParentProcessId) || 0,
-        name: displayName(String(row.Name || "")),
-        ws: Number(row.WorkingSetSize) || 0,
-      }))
-      .filter((p) => p.pid > 0 && p.name);
+    const next = await listProcesses(displayName);
+    if (!next.length) return;
+    procs = next;
     snapshotAt = Date.now();
   } catch {
     /* keep last snapshot */
@@ -751,6 +620,22 @@ function json(data: unknown, status = 200) {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+function arrange<T extends { id: string }>(items: T[], ids: string[]): T[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const next: T[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (!item || seen.has(id)) continue;
+    seen.add(id);
+    next.push(item);
+  }
+  for (const item of items) {
+    if (!seen.has(item.id)) next.push(item);
+  }
+  return next;
 }
 
 function projectById(id: string) {
@@ -877,15 +762,28 @@ Bun.serve({
 
     if (pathname === "/api/state" && method === "GET") return json(publicState());
 
+    if (pathname === "/api/reorder" && method === "POST") {
+      const body = (await req.json()) as { projectIds?: string[]; projectId?: string; actionIds?: string[] };
+      if (Array.isArray(body.projectIds)) projects = arrange(projects, body.projectIds);
+      if (body.projectId && Array.isArray(body.actionIds)) {
+        const project = projectById(body.projectId);
+        if (!project) return json({ error: "not found" }, 404);
+        project.actions = arrange(project.actions, body.actionIds);
+      }
+      await saveProjects();
+      return json({ ok: true });
+    }
+
     if (pathname === "/api/autostart" && method === "POST") {
       const body = (await req.json()) as { enabled?: boolean };
       return json(await setAutostart(Boolean(body.enabled)));
     }
 
     if (pathname === "/api/pick-folder" && method === "POST") {
-      const cwd = await pickFolder();
-      if (!cwd) return json({ cancelled: true });
-      return jsonScan(cwd);
+      const picked = await pickFolder();
+      if ("unsupported" in picked) return json({ cancelled: true, reason: "no-picker" });
+      if ("cancelled" in picked) return json({ cancelled: true });
+      return jsonScan(picked.path);
     }
 
     if (pathname === "/api/scan" && method === "POST") {
@@ -987,5 +885,5 @@ Bun.serve({
   },
 });
 
-console.log(`Starter  http://${HOST}:${PORT}  (${procs.length} processes in ${procMs}ms)`);
+console.log(`${APP_NAME}  http://${HOST}:${PORT}  (${procs.length} processes in ${procMs}ms)`);
 void startBootActions();

@@ -1,7 +1,7 @@
 {
-  "name": "Starter",
-  "short_name": "Starter",
-  "description": "Jobs and a compact process list",
+  "name": "Vibe Manager",
+  "short_name": "Vibe",
+  "description": "Launch project commands and watch local processes",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

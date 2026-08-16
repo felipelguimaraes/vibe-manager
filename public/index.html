@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=700, initial-scale=1" />
     <meta name="theme-color" content="#161616" />
-    <title>Starter</title>
+    <title>Vibe Manager</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -13,7 +13,6 @@
   <body>
     <div id="app">
       <header class="top">
-        <div class="brand">Starter</div>
         <div class="meters" id="meters"></div>
         <label class="check win"><input type="checkbox" id="autostart" /> Startup</label>
         <button type="button" class="btn" id="add-btn">Add project</button>
@@ -24,11 +23,11 @@
         <div class="folder-row">
           <button type="button" class="btn" id="pick-folder">Find folder</button>
           <button type="button" class="btn" id="rescan-folder">Rescan</button>
-          <span id="f-cwd" class="cwd">No folder selected</span>
+          <input id="f-cwd" class="cwd" placeholder="Folder path" spellcheck="false" />
         </div>
         <label>Name<input id="f-name" required placeholder="my-app" /></label>
         <label class="check"><input type="checkbox" id="f-fav" /> Favorite</label>
-        <div class="hint">Click a command to include it. Check boot to start it when Starter launches.</div>
+        <div class="hint">Click a command to include it. Check boot to start it when Vibe Manager launches.</div>
         <div id="suggests" class="chips"></div>
         <div class="custom-row">
           <input id="c-label" placeholder="label" />

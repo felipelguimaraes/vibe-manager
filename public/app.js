@@ -10,9 +10,10 @@ const state = {
   selectedGroup: null,
   selectedPid: null,
   expanded: new Set(),
-  autostart: true,
+  autostart: false,
   boot: 0,
   termOpen: false,
+  dragging: false,
 };
 
 const form = {
@@ -104,15 +105,15 @@ function renderSuggests() {
       const boot = s.selected
         ? `<label class="boot" data-boot="${i}" title="Auto run on boot"><input type="checkbox" ${s.autostart ? "checked" : ""} /> boot</label>`
         : "";
-      return `<span class="cmd"><button type="button" class="${cls("chip", s.highlight && "hi", s.selected && "on")}" data-i="${i}" title="${escapeAttr(s.command)}">${escapeHtml(s.label)}</button>${boot}</span>`;
+      return `<span class="cmd" draggable="true" data-i="${i}"><button type="button" class="${cls("chip", s.highlight && "hi", s.selected && "on")}" data-i="${i}" title="${escapeAttr(s.command)}">${escapeHtml(s.label)}</button>${boot}</span>`;
     })
     .join("");
 }
 
 function renderProjects() {
-  const rows = [...state.projects].sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name));
+  const rows = state.projects;
   if (!rows.length) {
-    $("projects").innerHTML = `<div class="empty">No projects yet. Find a folder and pick commands (dev, build, .ps1…).</div>`;
+    $("projects").innerHTML = `<div class="empty">No projects yet. Find a folder and pick commands.</div>`;
     return;
   }
   $("projects").innerHTML = rows
@@ -125,10 +126,10 @@ function renderProjects() {
           const sel = action.id === state.selectedAction ? "on" : "";
           const label = action.running && action.persistent ? "Stop" : action.label;
           const title = action.command + (action.autostart ? " · boot" : "");
-          return `<button type="button" class="${cls("act", hi, run, sel)}" data-act="run" data-action="${action.id}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
+          return `<button type="button" class="${cls("act", hi, run, sel)}" draggable="true" data-act="run" data-action="${action.id}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
         })
         .join("");
-      return `<div class="project ${on}" data-project="${project.id}">
+      return `<div class="project ${on}" draggable="true" data-project="${project.id}">
         <span class="star ${project.favorite ? "on" : ""}" data-act="fav">★</span>
         <span class="pip ${project.running ? "run" : ""}"></span>
         <div class="name">${escapeHtml(project.name)}</div>
@@ -238,11 +239,11 @@ function applyScan(data, keepCommands) {
   const prev = new Map(form.suggestions.map((s) => [s.command.toLowerCase(), s]));
   form.cwd = data.cwd;
   if (data.devUrl) form.devUrl = data.devUrl;
-  $("f-cwd").textContent = data.cwd;
-  $("f-cwd").title = data.cwd;
+  $("f-cwd").value = data.cwd;
   if (!$("f-name").value.trim()) $("f-name").value = data.name || "";
-  const keep = new Set((keepCommands || []).map((c) => c.toLowerCase()));
-  form.suggestions = (data.suggestions || []).map((s) => {
+  const keepList = keepCommands || [];
+  const keep = new Set(keepList.map((c) => c.toLowerCase()));
+  const scanned = (data.suggestions || []).map((s) => {
     const old = prev.get(s.command.toLowerCase());
     return {
       ...s,
@@ -251,20 +252,36 @@ function applyScan(data, keepCommands) {
       selected: keep.has(s.command.toLowerCase()) || (keep.size === 0 && s.highlight),
     };
   });
-  for (const command of keep) {
-    if (form.suggestions.some((s) => s.command.toLowerCase() === command)) continue;
-    const old = prev.get(command);
-    form.suggestions.push({
-      id: old?.id,
-      label: old?.label || command,
-      command: old?.command || command,
+  const byCmd = new Map(scanned.map((s) => [s.command.toLowerCase(), s]));
+  const out = [];
+  const seen = new Set();
+  for (const command of keepList) {
+    const key = command.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const s = byCmd.get(key) || prev.get(key);
+    if (s) {
+      out.push({ ...s, selected: true, autostart: Boolean(s.autostart) });
+      continue;
+    }
+    out.push({
+      id: prev.get(key)?.id,
+      label: command,
+      command,
       highlight: false,
-      persistent: old?.persistent || false,
-      autostart: Boolean(old?.autostart),
+      persistent: false,
+      autostart: Boolean(prev.get(key)?.autostart),
       source: "custom",
       selected: true,
     });
   }
+  for (const s of scanned) {
+    const key = s.command.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+  }
+  form.suggestions = out;
   renderSuggests();
 }
 
@@ -276,8 +293,7 @@ async function openForm(project) {
   $("form-delete").classList.toggle("hidden", !project);
   form.cwd = project?.cwd || "";
   form.devUrl = project?.devUrl || "";
-  $("f-cwd").textContent = form.cwd || "No folder selected";
-  $("f-cwd").title = form.cwd;
+  $("f-cwd").value = form.cwd;
   form.suggestions = (project?.actions || []).map((a) => ({
     id: a.id,
     label: a.label,
@@ -305,7 +321,7 @@ function closeForm() {
   form.cwd = "";
   form.devUrl = "";
   form.suggestions = [];
-  $("f-cwd").textContent = "No folder selected";
+  $("f-cwd").value = "";
   renderSuggests();
 }
 
@@ -359,7 +375,10 @@ $("pick-folder").onclick = async () => {
   $("pick-folder").disabled = true;
   try {
     const data = await api("/api/pick-folder", { method: "POST", body: "{}" });
-    if (data.cancelled) return;
+    if (data.cancelled) {
+      if (data.reason === "no-picker") alert("No folder picker on this system. Paste a path instead.");
+      return;
+    }
     applyScan(data, $("f-id").value ? selectedCommands() : []);
   } catch (err) {
     alert(err.message);
@@ -367,6 +386,20 @@ $("pick-folder").onclick = async () => {
     $("pick-folder").disabled = false;
   }
 };
+
+$("f-cwd").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    $("f-cwd").blur();
+  }
+});
+
+$("f-cwd").addEventListener("change", () => {
+  const cwd = $("f-cwd").value.trim();
+  if (!cwd || cwd === form.cwd) return;
+  form.cwd = cwd;
+  tryAlert(() => rescanFolder($("f-id").value ? selectedCommands() : []));
+});
 
 $("rescan-folder").onclick = () => tryAlert(() => rescanFolder());
 
@@ -422,6 +455,46 @@ $("form-delete").onclick = async () => {
   await tick();
 };
 
+function placeBefore(el, over, pos, axis) {
+  if (!el || !over || el === over) return;
+  const rect = over.getBoundingClientRect();
+  const mid = axis === "x" ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
+  over.parentNode.insertBefore(el, pos < mid ? over : over.nextSibling);
+}
+
+function bindListDrag(root, { item, axis, ignore, onDrop }) {
+  let el = null;
+  root.addEventListener("dragstart", (e) => {
+    if (ignore && e.target.closest(ignore)) {
+      e.preventDefault();
+      return;
+    }
+    const node = e.target.closest(item);
+    if (!node || !root.contains(node)) return;
+    el = node;
+    state.dragging = true;
+    node.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", "move");
+  });
+  root.addEventListener("dragover", (e) => {
+    if (!el) return;
+    const over = e.target.closest(item);
+    if (!over || !root.contains(over)) return;
+    e.preventDefault();
+    placeBefore(el, over, axis === "x" ? e.clientX : e.clientY, axis);
+  });
+  root.addEventListener("drop", (e) => e.preventDefault());
+  root.addEventListener("dragend", () => {
+    if (!el) return;
+    el.classList.remove("dragging");
+    const nodes = [...root.querySelectorAll(item)];
+    onDrop(nodes);
+    el = null;
+    state.dragging = false;
+  });
+}
+
 $("projects").ondblclick = (e) => {
   if (e.target.closest("[data-act]")) return;
   const card = e.target.closest("[data-project]");
@@ -429,6 +502,68 @@ $("projects").ondblclick = (e) => {
   const project = state.projects.find((p) => p.id === card.dataset.project);
   if (project) openForm(project);
 };
+
+{
+  let drag = null;
+  $("projects").addEventListener("dragstart", (e) => {
+    const act = e.target.closest(".act");
+    if (act) {
+      drag = { el: act, type: "action", scope: act.closest(".project-acts") };
+    } else if (e.target.closest("[data-act]")) {
+      e.preventDefault();
+      return;
+    } else {
+      const row = e.target.closest(".project");
+      if (!row) return;
+      drag = { el: row, type: "project", scope: $("projects") };
+    }
+    state.dragging = true;
+    drag.el.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", "move");
+  });
+  $("projects").addEventListener("dragover", (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    if (drag.type === "project") {
+      placeBefore(drag.el, e.target.closest(".project"), e.clientY, "y");
+      return;
+    }
+    const over = e.target.closest(".act");
+    if (over && over.closest(".project-acts") === drag.scope) placeBefore(drag.el, over, e.clientX, "x");
+  });
+  $("projects").addEventListener("drop", (e) => e.preventDefault());
+  $("projects").addEventListener("dragend", () => {
+    if (!drag) return;
+    drag.el.classList.remove("dragging");
+    if (drag.type === "project") {
+      const ids = [...$("projects").querySelectorAll(":scope > .project")].map((n) => n.dataset.project);
+      state.projects = ids.map((id) => state.projects.find((p) => p.id === id)).filter(Boolean);
+      tryAlert(() => api("/api/reorder", { method: "POST", body: JSON.stringify({ projectIds: ids }) }));
+    } else if (drag.scope) {
+      const projectId = drag.scope.closest("[data-project]")?.dataset.project;
+      const ids = [...drag.scope.querySelectorAll(".act")].map((n) => n.dataset.action);
+      const project = state.projects.find((p) => p.id === projectId);
+      if (project) {
+        const byId = new Map(project.actions.map((a) => [a.id, a]));
+        project.actions = ids.map((id) => byId.get(id)).filter(Boolean);
+      }
+      tryAlert(() => api("/api/reorder", { method: "POST", body: JSON.stringify({ projectId, actionIds: ids }) }));
+    }
+    drag = null;
+    state.dragging = false;
+  });
+}
+
+bindListDrag($("suggests"), {
+  item: ".cmd",
+  axis: "x",
+  ignore: "input, .boot",
+  onDrop: (nodes) => {
+    form.suggestions = nodes.map((n) => form.suggestions[Number(n.dataset.i)]).filter(Boolean);
+    renderSuggests();
+  },
+});
 
 $("projects").onclick = async (e) => {
   const card = e.target.closest("[data-project]");
@@ -536,7 +671,7 @@ async function runOnSelected(path, selfPrompt) {
 
 $("end-btn").onclick = () => {
   hideCtx();
-  tryAlert(() => runOnSelected("/api/kill", "This is Starter itself. Kill it?"));
+  tryAlert(() => runOnSelected("/api/kill", "This is Vibe Manager itself. Kill it?"));
 };
 
 function ctxAction(fn) {
@@ -547,8 +682,8 @@ function ctxAction(fn) {
   };
 }
 
-$("ctx-kill").onclick = ctxAction(() => runOnSelected("/api/kill", "This is Starter itself. Kill it?"));
-$("ctx-restart").onclick = ctxAction(() => runOnSelected("/api/restart", "This is Starter itself. Restart it?"));
+$("ctx-kill").onclick = ctxAction(() => runOnSelected("/api/kill", "This is Vibe Manager itself. Kill it?"));
+$("ctx-restart").onclick = ctxAction(() => runOnSelected("/api/restart", "This is Vibe Manager itself. Restart it?"));
 
 async function tick() {
   try {
@@ -569,7 +704,7 @@ async function tick() {
       state.boot = data.boot;
     }
     renderMeters();
-    renderProjects();
+    if (!state.dragging) renderProjects();
     renderProcs();
     renderLogs();
   } catch {

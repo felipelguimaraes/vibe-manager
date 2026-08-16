@@ -1,7 +1,12 @@
 {
-  "name": "server-starter",
+  "name": "vibe-manager",
   "private": true,
+  "license": "MIT",
+  "description": "Local dashboard for project commands, logs, and processes",
   "type": "module",
+  "engines": {
+    "bun": ">=1.1.0"
+  },
   "scripts": {
     "start": "bun run server.ts",
     "dev": "bun --watch server.ts"

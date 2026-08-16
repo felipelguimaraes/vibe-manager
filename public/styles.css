@@ -17,7 +17,7 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 12.5px/1.35 "Segoe UI Variable", "Segoe UI", sans-serif;
+  font: 12.5px/1.35 system-ui, "Segoe UI Variable", "Segoe UI", sans-serif;
 }
 body { display: flex; justify-content: center; }
 #app {
@@ -38,13 +38,6 @@ body { display: flex; justify-content: center; }
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
   gap: 10px;
-}
-.brand {
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  font-size: 11px;
-  color: var(--dim);
 }
 .meters {
   flex: 1;
@@ -159,6 +152,7 @@ body { display: flex; justify-content: center; }
 .star {
   color: #4a4a4a;
   margin-right: 4px;
+  cursor: pointer;
 }
 .star.on { color: var(--warn); }
 
@@ -199,11 +193,7 @@ body { display: flex; justify-content: center; }
   min-width: 0;
 }
 .cwd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dim);
-  font-size: 11px;
+  flex: 1;
   min-width: 0;
 }
 .hint {
@@ -221,6 +211,7 @@ body { display: flex; justify-content: center; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  cursor: grab;
 }
 .cmd .boot {
   display: inline-flex;
@@ -269,8 +260,11 @@ body { display: flex; justify-content: center; }
   padding: 0 10px;
   border-top: 1px solid #202020;
   min-width: 0;
+  cursor: grab;
 }
 .project.on { background: var(--pick); }
+.project.dragging, .act.dragging, .cmd.dragging { opacity: 0.4; }
+.act { cursor: grab; }
 .project .star, .project .pip { flex: 0 0 auto; }
 .project .name {
   flex: 0 0 92px;
@@ -284,7 +278,7 @@ body { display: flex; justify-content: center; }
   font-variant-numeric: tabular-nums;
   color: var(--dim);
 }
-.icon-btns { display: flex; gap: 4px; flex: 0 0 auto; }
+.icon-btns { display: flex; gap: 4px; flex: 0 0 auto; cursor: default; }
 .icon-btn {
   flex: 0 0 auto;
   width: 26px;
@@ -343,7 +337,7 @@ body { display: flex; justify-content: center; }
   padding: 8px 10px;
   overflow: auto;
   flex: 1;
-  font: 11px/1.4 Consolas, "Cascadia Mono", monospace;
+  font: 11px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
   color: #c8c8c8;
   background: #111;
   cursor: text;
