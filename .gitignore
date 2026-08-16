@@ -1,11 +1,17 @@
 node_modules/
-data/*.json
-data/*.tmp
+
+# machine-local state (paths, prefs, atomic write leftovers)
+/data/*
+!/data/.gitkeep
 start-hidden.vbs
-public/icon-192.png
-public/icon-512.png
+public/icon-*.png
+
 .env
 .env.*
+!.env.example
+
 *.log
+*.tmp
 .DS_Store
 Thumbs.db
+desktop.ini

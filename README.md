@@ -1,5 +1,9 @@
 # Vibe Manager
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/M8N224NK0A)
+
+If this saves you time: [buy me a coffee](https://ko-fi.com/felipelg)
+
 Local dashboard for project commands, logs, and processes. It only listens on `127.0.0.1`. Projects and prefs live in `data/` on your machine and stay out of git.
 
 ## Run
