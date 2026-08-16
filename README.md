@@ -71,6 +71,10 @@ Ask your coding agent to configure Vibe Manager to start with Windows, or enable
 
 Projects can be edited by double-clicking a project row or using its edit button. The project and command lists can be reordered by dragging.
 
+## Footprint
+
+The frontend is a static HTML/CSS/JS payload of about 38 KB, served directly by Bun. There is no Vite server or frontend dependency stack. In a current Windows run, the Bun server used about 54–56 MB of working RAM; usage varies by OS and runtime. Project processes launched through Vibe Manager are separate and can use much more memory.
+
 ## Project layout
 
 - `server.ts` — Bun HTTP server, API routes, project persistence, command discovery, and runtime state.
